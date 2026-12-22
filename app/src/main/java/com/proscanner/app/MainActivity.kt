@@ -71,7 +71,11 @@ fun ProScannerApp(activity: Activity) {
     var rawPages by remember { mutableStateOf<List<Bitmap>>(emptyList()) }
     var filteredPages by remember { mutableStateOf<List<Bitmap>>(emptyList()) }
     var selectedFilter by remember { mutableStateOf(ScanFilter.ORIGINAL) }
-    var isIdCardMode by remember { mutableStateOf(false) }
+
+    // Gestione guidata Carta d'Identità: 0 = normale, 1 = attesa fronte, 2 = attesa retro
+    var idCardStep by remember { mutableStateOf(0) }
+    var idCardFrontBitmap by remember { mutableStateOf<Bitmap?>(null) }
+    var showBackPromptDialog by remember { mutableStateOf(false) }
 
     var isProcessing by remember { mutableStateOf(false) }
     var ocrText by remember { mutableStateOf<String?>(null) }
@@ -100,23 +104,49 @@ fun ProScannerApp(activity: Activity) {
                     val loaded = withContext(Dispatchers.IO) {
                         uris.mapNotNull { loadBitmapFromUri(context, it) }
                     }
-                    rawPages = if (isIdCardMode && loaded.size >= 2) {
-                        listOf(PdfAndExportHelper.combineIdCardOnSinglePage(loaded[0], loaded[1]))
-                    } else {
-                        loaded
+
+                    when (idCardStep) {
+                        1 -> {
+                            // Fronte acquisito -> chiedi subito il Retro
+                            if (loaded.isNotEmpty()) {
+                                idCardFrontBitmap = loaded.first()
+                                showBackPromptDialog = true
+                            }
+                        }
+                        2 -> {
+                            // Retro acquisito -> unisci Fronte e Retro su 1 foglio A4
+                            val front = idCardFrontBitmap
+                            if (front != null && loaded.isNotEmpty()) {
+                                val merged = withContext(Dispatchers.Default) {
+                                    PdfAndExportHelper.combineIdCardOnSinglePage(front, loaded.first())
+                                }
+                                rawPages = listOf(merged)
+                                selectedFilter = ScanFilter.ORIGINAL
+                            }
+                            idCardStep = 0
+                            idCardFrontBitmap = null
+                        }
+                        else -> {
+                            rawPages = loaded
+                            selectedFilter = ScanFilter.ORIGINAL
+                        }
                     }
-                    selectedFilter = ScanFilter.ORIGINAL
                     isProcessing = false
                 }
+            }
+        } else {
+            // Se l'utente annulla durante la procedura ID Card, resetta lo stato
+            if (idCardStep != 0) {
+                idCardStep = 0
+                idCardFrontBitmap = null
             }
         }
     }
 
-    fun launchScanner(idCard: Boolean) {
-        isIdCardMode = idCard
+    fun launchScanner(pageLimit: Int) {
         val options = GmsDocumentScannerOptions.Builder()
             .setGalleryImportAllowed(true)
-            .setPageLimit(if (idCard) 2 else 30)
+            .setPageLimit(pageLimit)
             .setResultFormats(RESULT_FORMAT_JPEG)
             .setScannerMode(SCANNER_MODE_FULL)
             .build()
@@ -200,7 +230,10 @@ fun ProScannerApp(activity: Activity) {
                 Spacer(modifier = Modifier.height(28.dp))
 
                 Button(
-                    onClick = { launchScanner(idCard = false) },
+                    onClick = {
+                        idCardStep = 0
+                        launchScanner(pageLimit = 30)
+                    },
                     modifier = Modifier
                         .fillMaxWidth()
                         .height(64.dp),
@@ -213,7 +246,12 @@ fun ProScannerApp(activity: Activity) {
                 }
 
                 OutlinedButton(
-                    onClick = { launchScanner(idCard = true) },
+                    onClick = {
+                        idCardStep = 1
+                        idCardFrontBitmap = null
+                        Toast.makeText(context, "Passo 1/2: Scansiona il FRONTE", Toast.LENGTH_LONG).show()
+                        launchScanner(pageLimit = 1)
+                    },
                     modifier = Modifier
                         .fillMaxWidth()
                         .height(64.dp),
@@ -356,6 +394,38 @@ fun ProScannerApp(activity: Activity) {
         }
     }
 
+    // DIALOG GUIDATO PER IL RETRO DELLA CARTA D'IDENTITÀ
+    if (showBackPromptDialog) {
+        AlertDialog(
+            onDismissRequest = {
+                showBackPromptDialog = false
+                idCardStep = 0
+                idCardFrontBitmap = null
+            },
+            title = { Text("Fronte acquisito! (1/2)") },
+            text = { Text("Ora gira il documento e premi il tasto qui sotto per scansionare il RETRO.") },
+            confirmButton = {
+                Button(onClick = {
+                    showBackPromptDialog = false
+                    idCardStep = 2
+                    launchScanner(pageLimit = 1)
+                }) {
+                    Text("Scansiona Retro")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = {
+                    showBackPromptDialog = false
+                    idCardStep = 0
+                    idCardFrontBitmap = null
+                }) {
+                    Text("Annulla")
+                }
+            }
+        )
+    }
+
+    // DIALOG RISULTATO OCR
     ocrText?.let { text ->
         AlertDialog(
             onDismissRequest = { ocrText = null },

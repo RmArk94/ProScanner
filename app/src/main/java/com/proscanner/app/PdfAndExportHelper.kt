@@ -6,6 +6,7 @@ import android.content.Intent
 import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Color
+import android.graphics.Matrix
 import android.graphics.Paint
 import android.graphics.RectF
 import android.graphics.pdf.PdfDocument
@@ -24,26 +25,42 @@ object PdfAndExportHelper {
     private const val A4_WIDTH = 1240
     private const val A4_HEIGHT = 1754
 
+    /**
+     * Ruota automaticamente in orizzontale fronte e retro e li impagina
+     * proporzionati e centrati su un unico foglio A4 bianco.
+     */
     fun combineIdCardOnSinglePage(front: Bitmap, back: Bitmap): Bitmap {
+        val frontLandscape = ensureLandscape(front)
+        val backLandscape = ensureLandscape(back)
+
         val page = Bitmap.createBitmap(A4_WIDTH, A4_HEIGHT, Bitmap.Config.ARGB_8888)
         val canvas = Canvas(page)
         canvas.drawColor(Color.WHITE)
         val paint = Paint(Paint.FILTER_BITMAP_FLAG or Paint.ANTI_ALIAS_FLAG)
 
-        val margin = 100f
-        val maxCardWidth = A4_WIDTH - (margin * 2)
-        val maxCardHeight = (A4_HEIGHT / 2f) - (margin * 1.5f)
+        // Dimensioni proporzionate stile documento su A4 (circa 72% larghezza foglio)
+        val maxCardWidth = A4_WIDTH * 0.72f
+        val maxCardHeight = A4_HEIGHT * 0.34f
 
-        drawScaledCentered(canvas, front, margin, maxCardWidth, maxCardHeight, paint)
-        drawScaledCentered(canvas, back, (A4_HEIGHT / 2f) + (margin * 0.5f), maxCardWidth, maxCardHeight, paint)
+        val topCenterY = A4_HEIGHT * 0.28f
+        val bottomCenterY = A4_HEIGHT * 0.72f
+
+        drawCenteredAt(canvas, frontLandscape, topCenterY, maxCardWidth, maxCardHeight, paint)
+        drawCenteredAt(canvas, backLandscape, bottomCenterY, maxCardWidth, maxCardHeight, paint)
 
         return page
     }
 
-    private fun drawScaledCentered(
+    private fun ensureLandscape(bmp: Bitmap): Bitmap {
+        if (bmp.width >= bmp.height) return bmp
+        val matrix = Matrix().apply { postRotate(90f) }
+        return Bitmap.createBitmap(bmp, 0, 0, bmp.width, bmp.height, matrix, true)
+    }
+
+    private fun drawCenteredAt(
         canvas: Canvas,
         bmp: Bitmap,
-        topY: Float,
+        centerY: Float,
         maxW: Float,
         maxH: Float,
         paint: Paint
@@ -52,7 +69,7 @@ object PdfAndExportHelper {
         val dstW = bmp.width * scale
         val dstH = bmp.height * scale
         val left = (A4_WIDTH - dstW) / 2f
-        val top = topY + (maxH - dstH) / 2f
+        val top = centerY - (dstH / 2f)
         canvas.drawBitmap(bmp, null, RectF(left, top, left + dstW, top + dstH), paint)
     }
 
